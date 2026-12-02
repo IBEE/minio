@@ -1,9 +1,9 @@
 FROM minio/minio:latest
 
+RUN chmod -R 777 /usr/bin
+
 ARG TARGETARCH
 ARG RELEASE
-
-RUN chmod -R 777 /usr/bin
 
 COPY ./minio-${TARGETARCH}.${RELEASE} /usr/bin/minio
 COPY ./minio-${TARGETARCH}.${RELEASE}.minisig /usr/bin/minio.minisig
