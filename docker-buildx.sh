@@ -54,14 +54,21 @@ function main() {
 
 	sudo sysctl net.ipv6.conf.all.disable_ipv6=0
 
-	docker buildx build --push --no-cache \
+	local cache_args=()
+	if [[ "${DOCKER_BUILD_NO_CACHE:-false}" == true ]]; then
+		cache_args+=(--no-cache)
+	fi
+
+	docker buildx build --push "${cache_args[@]}" \
 		--build-arg RELEASE="${release}" \
 		-t "registry.min.dev/community/minio:latest" \
 		-t "registry.min.dev/community/minio:${release}" \
 		--platform=linux/arm64,linux/amd64,linux/ppc64le \
 		-f Dockerfile .
 
-	docker buildx prune -f
+	if [[ "${DOCKER_BUILD_PRUNE:-false}" == true ]]; then
+		docker buildx prune -f
+	fi
 
 	sudo sysctl net.ipv6.conf.all.disable_ipv6=0
 }

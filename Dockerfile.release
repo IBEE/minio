@@ -1,8 +1,5 @@
 FROM golang:1.24-alpine AS build
 
-ARG TARGETARCH
-ARG RELEASE
-
 ENV GOPATH=/go
 ENV CGO_ENABLED=0
 
@@ -13,6 +10,9 @@ RUN apk add -U --no-cache ca-certificates && \
     apk add -U --no-cache curl && \
     apk add -U --no-cache bash && \
     go install aead.dev/minisign/cmd/minisign@v0.2.1
+
+ARG TARGETARCH
+ARG RELEASE
 
 # Download minio binary and signature files
 RUN curl -s -q https://dl.min.io/server/minio/release/linux-${TARGETARCH}/archive/minio.${RELEASE} -o /go/bin/minio && \
@@ -36,6 +36,8 @@ RUN chmod +x /build/download-static-curl && \
 
 FROM registry.access.redhat.com/ubi9/ubi-micro:latest
 
+RUN chmod -R 777 /usr/bin
+
 ARG RELEASE
 
 LABEL name="MinIO" \
@@ -54,8 +56,6 @@ ENV MINIO_ACCESS_KEY_FILE=access_key \
     MINIO_UPDATE_MINISIGN_PUBKEY="RWTx5Zr1tiHQLwG9keckT0c45M3AGeHD6IvimQHpyRywVWGbP1aVSGav" \
     MINIO_CONFIG_ENV_FILE=config.env \
     MC_CONFIG_DIR=/tmp/.mc
-
-RUN chmod -R 777 /usr/bin
 
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /go/bin/minio* /usr/bin/
