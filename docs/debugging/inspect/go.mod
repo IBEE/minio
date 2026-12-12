@@ -1,11 +1,9 @@
 module github.com/minio/minio/docs/debugging/inspect
 
-go 1.23.0
-
-toolchain go1.24.8
+go 1.25
 
 require (
-	github.com/klauspost/compress v1.17.11
+	github.com/klauspost/compress v1.20.2
 	github.com/klauspost/filepathx v1.1.1
 	github.com/minio/colorjson v1.0.8
 	github.com/minio/madmin-go/v3 v3.0.88
