@@ -86,11 +86,7 @@ func (sys *HTTPConsoleLoggerSys) HasLogListeners() bool {
 
 // Subscribe starts console logging for this node.
 func (sys *HTTPConsoleLoggerSys) Subscribe(subCh chan log.Info, doneCh <-chan struct{}, node string, last int, logKind madmin.LogMask, filter func(entry log.Info) bool) error {
-	// Enable console logging for remote client.
-	if !sys.HasLogListeners() {
-		logger.AddSystemTarget(GlobalContext, sys)
-	}
-
+	// Server startup already registered this target. Subscriptions only add listeners.
 	cnt := 0
 	// by default send all console logs in the ring buffer unless node or limit query parameters
 	// are set.
