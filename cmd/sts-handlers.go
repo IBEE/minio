@@ -142,6 +142,13 @@ func registerSTSRouter(router *mux.Router) {
 
 	// STS Router
 	stsRouter := router.NewRoute().PathPrefix(SlashSeparator).Subrouter()
+	stsRouter.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if stsWindow.allow(w, r, 60) {
+				next.ServeHTTP(w, r)
+			}
+		})
+	})
 
 	// Assume roles with no JWT, handles AssumeRole.
 	stsRouter.Methods(http.MethodPost).MatcherFunc(func(r *http.Request, rm *mux.RouteMatch) bool {

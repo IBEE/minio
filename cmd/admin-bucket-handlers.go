@@ -360,6 +360,9 @@ func (a adminAPIHandlers) RemoveRemoteTargetHandler(w http.ResponseWriter, r *ht
 
 // ExportBucketMetadataHandler - exports all bucket metadata as a zipped file
 func (a adminAPIHandlers) ExportBucketMetadataHandler(w http.ResponseWriter, r *http.Request) {
+	if !exportWindow.allow(w, r, 10) {
+		return
+	}
 	ctx := r.Context()
 
 	bucket := pathClean(r.Form.Get("bucket"))
