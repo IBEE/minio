@@ -2236,6 +2236,9 @@ var iamExportFiles = []string{
 
 // ExportIAMHandler - exports all iam info as a zipped file
 func (a adminAPIHandlers) ExportIAM(w http.ResponseWriter, r *http.Request) {
+	if !exportWindow.allow(w, r, 10) {
+		return
+	}
 	ctx := r.Context()
 
 	// Get current object layer instance.
