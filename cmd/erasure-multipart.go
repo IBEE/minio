@@ -1014,11 +1014,15 @@ func readParts(ctx context.Context, disks []StorageAPI, bucket string, partMetaP
 
 	partInfosInQuorum := make([]ObjectPartInfo, len(partMetaPaths))
 	// Map iteration breaks ties, so keep the original capacity hint and vote order.
-	// If the hint cannot cover one vote per disk, a previous part may have
-	// grown the map. Use a fresh map for those small batches.
-	var partMetaQuorumMap map[string]int
+	// Reuse a map only if the hint covers one vote per disk. Otherwise a
+	// disputed part could grow the map before a later split vote.
+	var reusable map[string]int
+	if len(partNumbers) >= len(disks) {
+		reusable = make(map[string]int, len(partNumbers))
+	}
 	for pidx := range partMetaPaths {
-		if partMetaQuorumMap == nil || len(partNumbers) < len(disks) {
+		partMetaQuorumMap := reusable
+		if partMetaQuorumMap == nil {
 			partMetaQuorumMap = make(map[string]int, len(partNumbers))
 		} else {
 			clear(partMetaQuorumMap)
