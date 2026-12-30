@@ -404,6 +404,23 @@ func TestDeleteVersionWithSharedDataDir(t *testing.T) {
 	}
 }
 
+func BenchmarkMergeXLV2Lagging(b *testing.B) {
+	for _, n := range []int{8, 32, 128, 256, 500, 4000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			versions := make([]xlMetaV2ShallowVersion, n)
+			for i := range versions {
+				h := &versions[i].header
+				h.Type, h.ModTime = ObjectType, int64(n-i)
+				binary.LittleEndian.PutUint64(h.VersionID[:], uint64(i+1))
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				mergeXLV2Versions(2, false, 0, versions, versions, versions, versions[1:])
+			}
+		})
+	}
+}
+
 func Benchmark_mergeXLV2Versions(b *testing.B) {
 	data, err := os.ReadFile("testdata/xl.meta-v1.2.zst")
 	if err != nil {
@@ -906,6 +923,39 @@ func Test_mergeXLV2Versions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMergeXLV2EmittedVersions(t *testing.T) {
+	version := func(id byte, modTime int64) xlMetaV2ShallowVersion {
+		return xlMetaV2ShallowVersion{
+			header: xlMetaV2VersionHeader{VersionID: [16]byte{id}, ModTime: modTime, Type: ObjectType},
+			meta:   []byte{id, byte(modTime)},
+		}
+	}
+	// Exercise both short histories and histories long enough to use the index.
+	for _, n := range []int{0, 256} {
+		prefix := make([]xlMetaV2ShallowVersion, n)
+		for i := range prefix {
+			prefix[i] = version(byte(i), int64(n-i+18))
+			prefix[i].header.VersionID[1] = 1
+		}
+		for _, id := range []byte{'A', 0} {
+			// Each disk has unique IDs, but two different pairs emit A at 18 and 8.
+			// When Y wins, skipping A at 4 must advance twice, also dropping Z.
+			a, b, c := version(id, 18), version('B', 16), version('C', 14)
+			x, y, z := version('X', 12), version('Y', 6), version('Z', 2)
+			first := append(prefix, a, b, c, x, y)
+			second := append(prefix, x, version('B', 10), version(id, 8), y)
+			third := append(prefix, x, version('C', 10), version('B', 7), version(id, 4), z)
+			want := append(prefix, a, b, c, x, version(id, 8), y)
+			for _, strict := range []bool{false, true} {
+				got := mergeXLV2Versions(2, strict, 0, first, first, second, second, third, third)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("prefix=%d id=%d strict=%t: got %v, want %v", n, id, strict, got, want)
+				}
+			}
+		}
 	}
 }
 

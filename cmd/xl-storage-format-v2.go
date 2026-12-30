@@ -1938,6 +1938,8 @@ func mergeXLV2Versions(quorum int, strict bool, requestedVersions int, versions 
 	versions = append(make([][]xlMetaV2ShallowVersion, 0, len(versions)), versions...)
 
 	var nVersions int // captures all non-free versions
+	var emitted map[[16]byte]int
+	var indexed int
 
 	// Our result
 	merged = make([]xlMetaV2ShallowVersion, 0, len(versions[0]))
@@ -2074,6 +2076,23 @@ func mergeXLV2Versions(quorum int, strict bool, requestedVersions int, versions 
 				if latest.header.VersionID == ver.header.VersionID {
 					versions[i] = versions[i][1:]
 					continue
+				}
+				// Index long histories only when there are still enough entries to
+				// amortize building the index. Only successful votes extend merged.
+				const minVersions = 128
+				if emitted == nil && len(merged) >= minVersions && len(versions[i]) >= minVersions {
+					emitted = make(map[[16]byte]int, len(merged)+len(versions[i]))
+				}
+				if emitted != nil {
+					for ; indexed < len(merged); indexed++ {
+						emitted[merged[indexed].header.VersionID]++
+					}
+					// Different quorums can emit the same ID. Advance once per match,
+					// just as in the scan below, then stop processing this stream.
+					for range emitted[ver.header.VersionID] {
+						versions[i] = versions[i][1:]
+					}
+					break
 				}
 				// Skip versions with version id we already emitted.
 				for _, mergedV := range merged {
