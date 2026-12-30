@@ -2236,3 +2236,89 @@ func BenchmarkPutObjectPart50MbFS(b *testing.B) {
 func BenchmarkPutObjectPart50MbErasure(b *testing.B) {
 	benchmarkPutObjectPart(b, "Erasure", 50*humanize.MiByte)
 }
+
+type readPartsTestDisk struct {
+	StorageAPI
+	parts []*ObjectPartInfo
+}
+
+func (d readPartsTestDisk) ReadParts(context.Context, string, ...string) ([]*ObjectPartInfo, error) {
+	return d.parts, nil
+}
+
+func TestReadPartsSplitVotes(t *testing.T) {
+	// Start with a unique winner. Its three votes would mask the next split
+	// if the map were not cleared between parts.
+	numbers := []int{1, 2, 5, 7, 11}
+	paths := []string{"part.1.meta", "part.2.meta", "part.5.meta", "part.7.meta", "part.11.meta"}
+	first := &ObjectPartInfo{Number: 1, ETag: "first"}
+	a := &ObjectPartInfo{Number: 2, ETag: "a", Size: 1}
+	otherA := &ObjectPartInfo{Number: 2, ETag: "a", Size: 99}
+	b := &ObjectPartInfo{Number: 2, ETag: "b", Size: 2}
+	c := &ObjectPartInfo{Number: 5, ETag: "c"}
+	corrupt := &ObjectPartInfo{Number: 5, Error: "corrupt metadata"}
+	d := &ObjectPartInfo{Number: 7, ETag: "d"}
+	disks := []StorageAPI{
+		readPartsTestDisk{parts: []*ObjectPartInfo{first, a, nil, d, nil}},
+		readPartsTestDisk{parts: []*ObjectPartInfo{first, otherA, corrupt, d, nil}},
+		readPartsTestDisk{parts: []*ObjectPartInfo{first, b, c, nil, nil}},
+		readPartsTestDisk{parts: []*ObjectPartInfo{nil, b, c, nil, nil}},
+	}
+	invalid := func(n int) ObjectPartInfo {
+		return ObjectPartInfo{Number: n, Error: (InvalidPart{PartNumber: n}).Error()}
+	}
+	// Either tied maximum can win, including the missing metadata key.
+	// The first matching disk supplies the metadata if an ETag wins.
+	for _, tc := range []struct {
+		quorum int
+		want   [][]ObjectPartInfo
+	}{
+		{2, [][]ObjectPartInfo{{*first}, {*a, *b}, {*c, invalid(5)}, {*d, invalid(7)}, {invalid(11)}}},
+		{3, [][]ObjectPartInfo{{*first}, {invalid(2)}, {invalid(5)}, {invalid(7)}, {invalid(11)}}},
+	} {
+		got, err := readParts(t.Context(), disks, minioMetaMultipartBucket, paths, numbers, tc.quorum)
+		if err != nil || len(got) != len(numbers) {
+			t.Fatalf("quorum %d: got %d parts, err %v", tc.quorum, len(got), err)
+		}
+		for i, part := range got {
+			want := tc.want[i]
+			if !reflect.DeepEqual(part, want[0]) && (len(want) == 1 || !reflect.DeepEqual(part, want[1])) {
+				t.Errorf("quorum %d, part %d: got %+v, want one of %+v", tc.quorum, numbers[i], part, want)
+			}
+		}
+	}
+
+	disks[0], disks[1] = nil, nil
+	got, err := readParts(t.Context(), disks, minioMetaMultipartBucket, paths, numbers, 3)
+	if err != errErasureReadQuorum || got != nil {
+		t.Fatalf("lost disk quorum: got %+v, err %v", got, err)
+	}
+}
+
+// BenchmarkReadParts isolates quorum selection by reusing the same metadata on all four disks.
+func BenchmarkReadParts(b *testing.B) {
+	for _, n := range []int{32, 1000, 4000} {
+		b.Run(fmt.Sprintf("parts=%d", n), func(b *testing.B) {
+			paths := make([]string, n)
+			numbers := make([]int, n)
+			parts := make([]*ObjectPartInfo, n)
+			for i := range parts {
+				numbers[i] = i + 1
+				paths[i] = fmt.Sprintf("part.%d.meta", numbers[i])
+				parts[i] = &ObjectPartInfo{Number: numbers[i], ETag: fmt.Sprintf("%032x", numbers[i])}
+			}
+			disk := readPartsTestDisk{parts: parts}
+			disks := []StorageAPI{disk, disk, disk, disk}
+			b.ReportAllocs()
+			for b.Loop() {
+				got, err := readParts(b.Context(), disks, minioMetaMultipartBucket, paths, numbers, 2)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(got) != n || got[n-1].ETag != parts[n-1].ETag {
+					b.Fatal("unexpected part metadata")
+				}
+			}
+		})
+	}
+}
