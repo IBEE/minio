@@ -1017,7 +1017,7 @@ func readParts(ctx context.Context, disks []StorageAPI, bucket string, partMetaP
 		// partMetaQuorumMap uses
 		//  - path/to/part.N as key to collate errors from failed drives.
 		//  - part ETag to collate part metadata
-		partMetaQuorumMap := make(map[string]int, len(partNumbers))
+		partMetaQuorumMap := make(map[string]int)
 		var pinfos []*ObjectPartInfo
 		for idx := range disks {
 			if len(objectPartInfos[idx]) != len(partMetaPaths) {

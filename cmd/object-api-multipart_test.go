@@ -2236,3 +2236,40 @@ func BenchmarkPutObjectPart50MbFS(b *testing.B) {
 func BenchmarkPutObjectPart50MbErasure(b *testing.B) {
 	benchmarkPutObjectPart(b, "Erasure", 50*humanize.MiByte)
 }
+
+type readPartsBenchDisk struct {
+	StorageAPI
+	parts []*ObjectPartInfo
+}
+
+func (d readPartsBenchDisk) ReadParts(context.Context, string, ...string) ([]*ObjectPartInfo, error) {
+	return d.parts, nil
+}
+
+// BenchmarkReadParts isolates quorum selection by reusing the same metadata on all four disks.
+func BenchmarkReadParts(b *testing.B) {
+	for _, n := range []int{32, 1000, 4000} {
+		b.Run(fmt.Sprintf("parts=%d", n), func(b *testing.B) {
+			paths := make([]string, n)
+			numbers := make([]int, n)
+			parts := make([]*ObjectPartInfo, n)
+			for i := range parts {
+				numbers[i] = i + 1
+				paths[i] = fmt.Sprintf("part.%d.meta", numbers[i])
+				parts[i] = &ObjectPartInfo{Number: numbers[i], ETag: fmt.Sprintf("%032x", numbers[i])}
+			}
+			disk := readPartsBenchDisk{parts: parts}
+			disks := []StorageAPI{disk, disk, disk, disk}
+			b.ReportAllocs()
+			for b.Loop() {
+				got, err := readParts(b.Context(), disks, minioMetaMultipartBucket, paths, numbers, 2)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(got) != n || got[n-1].ETag != parts[n-1].ETag {
+					b.Fatal("unexpected part metadata")
+				}
+			}
+		})
+	}
+}
