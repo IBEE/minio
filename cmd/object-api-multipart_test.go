@@ -1769,6 +1769,73 @@ func testListObjectPartsDiskNotFound(obj ObjectLayer, instanceType string, disks
 	}
 }
 
+type listPartsPageDisk struct {
+	StorageAPI
+	paths   []string
+	parts   map[string]*ObjectPartInfo
+	readErr error
+}
+
+func (*listPartsPageDisk) ReadVersion(context.Context, string, string, string, string, ReadOptions) (FileInfo, error) {
+	fi := newFileInfo("object", 1, 0)
+	fi.Erasure.Index = 1
+	fi.ModTime = UTCNow()
+	fi.DataDir = "data"
+	return fi, nil
+}
+
+func (*listPartsPageDisk) ListDir(context.Context, string, string, string, int) ([]string, error) {
+	return []string{
+		"part.17", "part.17.meta", "part.2", "part.2.meta",
+		"part.7", "part.7.meta", "part.11", "part.11.meta",
+	}, nil
+}
+
+func (d *listPartsPageDisk) ReadParts(_ context.Context, _ string, paths ...string) ([]*ObjectPartInfo, error) {
+	d.paths = append(d.paths, paths...)
+	if d.readErr != nil {
+		return nil, d.readErr
+	}
+	parts := make([]*ObjectPartInfo, len(paths))
+	for i, p := range paths {
+		parts[i] = d.parts[p]
+	}
+	return parts, nil
+}
+
+func TestListObjectPartsPage(t *testing.T) {
+	disk := &listPartsPageDisk{}
+	er := erasureObjects{setDriveCount: 1, getDisks: func() []StorageAPI { return []StorageAPI{disk} }}
+	dir := pathJoin(er.getUploadIDDir("bucket", "object", "upload"), "data")
+	// Part 7 lost its metadata after the directory listing. It still occupies a slot.
+	disk.parts = map[string]*ObjectPartInfo{
+		pathJoin(dir, "part.11.meta"): {Number: 11, ETag: "etag", Checksums: map[string]string{"SHA256": "sum"}},
+	}
+
+	list := func() (ListPartsInfo, error) {
+		return er.ListObjectParts(t.Context(), "bucket", "object", "upload", 2, 2, ObjectOptions{NoAuditLog: true})
+	}
+	got, err := list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPaths := []string{pathJoin(dir, "part.7.meta"), pathJoin(dir, "part.11.meta")}
+	if !reflect.DeepEqual(disk.paths, wantPaths) {
+		t.Fatalf("ReadParts paths = %v, want %v", disk.paths, wantPaths)
+	}
+	wantParts := []PartInfo{{PartNumber: 7}, {PartNumber: 11, ETag: "etag", ChecksumSHA256: "sum"}}
+	if !reflect.DeepEqual(got.Parts, wantParts) || !got.IsTruncated || got.NextPartNumberMarker != 11 {
+		t.Fatalf("unexpected page: %+v", got)
+	}
+
+	// A failed read must not advertise a next page.
+	disk.readErr = errVolumeNotFound
+	got, err = list()
+	if err != (BucketNotFound{Bucket: "bucket"}) || got.IsTruncated || got.NextPartNumberMarker != 0 {
+		t.Fatalf("unexpected result on read failure: %+v, %v", got, err)
+	}
+}
+
 // Wrapper for calling TestListObjectParts tests for both Erasure multiple disks and single node setup.
 func TestListObjectParts(t *testing.T) {
 	ExecObjectLayerTest(t, testListObjectParts)
