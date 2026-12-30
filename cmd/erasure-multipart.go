@@ -1013,11 +1013,17 @@ func readParts(ctx context.Context, disks []StorageAPI, bucket string, partMetaP
 	}
 
 	partInfosInQuorum := make([]ObjectPartInfo, len(partMetaPaths))
+	// Map iteration breaks ties, so keep the original capacity hint and vote order.
+	// If the hint cannot cover one vote per disk, a previous part may have
+	// grown the map. Use a fresh map for those small batches.
+	var partMetaQuorumMap map[string]int
 	for pidx := range partMetaPaths {
-		// partMetaQuorumMap uses
-		//  - path/to/part.N as key to collate errors from failed drives.
-		//  - part ETag to collate part metadata
-		partMetaQuorumMap := make(map[string]int)
+		if partMetaQuorumMap == nil || len(partNumbers) < len(disks) {
+			partMetaQuorumMap = make(map[string]int, len(partNumbers))
+		} else {
+			clear(partMetaQuorumMap)
+		}
+		// Failed drives vote for the metadata path, others for the part ETag.
 		var pinfos []*ObjectPartInfo
 		for idx := range disks {
 			if len(objectPartInfos[idx]) != len(partMetaPaths) {
