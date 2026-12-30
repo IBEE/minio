@@ -916,7 +916,6 @@ func (er erasureObjects) ListObjectParts(ctx context.Context, bucket, object, up
 
 	onlineDisks := er.getDisks()
 	readQuorum := fi.ReadQuorum(er.defaultRQuorum())
-	// Read Part info for all parts
 	partPath := pathJoin(uploadIDPath, fi.DataDir) + SlashSeparator
 
 	// List parts in quorum
@@ -951,6 +950,13 @@ func (er erasureObjects) ListObjectParts(ctx context.Context, bucket, object, up
 		partNums = partNums[start+1:]
 	}
 
+	// readParts returns one entry per requested part, even for missing metadata.
+	// The remaining part numbers tell us whether there is another page.
+	truncated := maxParts > 0 && len(partNums) > maxParts
+	if truncated {
+		partNums = partNums[:maxParts]
+	}
+
 	result.Parts = make([]PartInfo, 0, len(partNums))
 	partMetaPaths := make([]string, len(partNums))
 	for i, part := range partNums {
@@ -964,7 +970,6 @@ func (er erasureObjects) ListObjectParts(ctx context.Context, bucket, object, up
 		return result, toObjectErr(err, bucket, object, uploadID)
 	}
 
-	count := maxParts
 	for _, objPart := range objParts {
 		result.Parts = append(result.Parts, PartInfo{
 			PartNumber:        objPart.Number,
@@ -978,15 +983,10 @@ func (er erasureObjects) ListObjectParts(ctx context.Context, bucket, object, up
 			ChecksumSHA256:    objPart.Checksums["SHA256"],
 			ChecksumCRC64NVME: objPart.Checksums["CRC64NVME"],
 		})
-		count--
-		if count == 0 {
-			break
-		}
 	}
 
-	if len(objParts) > len(result.Parts) {
+	if truncated {
 		result.IsTruncated = true
-		// Make sure to fill next part number marker if IsTruncated is true for subsequent listing.
 		result.NextPartNumberMarker = result.Parts[len(result.Parts)-1].PartNumber
 	}
 
